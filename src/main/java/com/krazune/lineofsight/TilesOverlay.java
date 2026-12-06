@@ -57,6 +57,8 @@ public class TilesOverlay extends Overlay
 
 	LineOfSightPluginConfig config;
 
+	private volatile WorldPoint[][] sightPoints = new WorldPoint[0][0];
+
 	@Inject
 	public TilesOverlay(Client client, LineOfSightPluginConfig config)
 	{
@@ -69,22 +71,28 @@ public class TilesOverlay extends Overlay
 	@Override
 	public Dimension render(Graphics2D graphics)
 	{
-		renderLineOfSight(graphics);
+		WorldPoint[][] currentSightPoints = sightPoints;
+
+		if (currentSightPoints.length == 0)
+		{
+			return null;
+		}
+
+		if (config.outlineOnly())
+		{
+			renderOutlineWorldPoints(graphics, currentSightPoints);
+		}
+		else
+		{
+			renderWorldPointsFullGrid(graphics, currentSightPoints);
+		}
 
 		return null;
 	}
 
-	private void renderLineOfSight(Graphics2D graphics)
+	void updateSightTiles()
 	{
-		WorldPoint[][] sightPoints = getSightWorldPoints();
-
-		if (config.outlineOnly())
-		{
-			renderOutlineWorldPoints(graphics, sightPoints);
-			return;
-		}
-
-		renderWorldPointsFullGrid(graphics, sightPoints);
+		sightPoints = getSightWorldPoints();
 	}
 
 	private void setOverlayConfigurations()
@@ -187,7 +195,7 @@ public class TilesOverlay extends Overlay
 
 	private void renderOutlineWorldPoints(Graphics2D graphics, WorldPoint[][] sightPoints)
 	{
-		int areaLength = config.overlayRange() * 2 + 1;
+		int areaLength = sightPoints.length;
 		boolean showFill = config.showFill();
 		Color fillColor = config.fillColor();
 		Color borderColor = config.borderColor();
@@ -293,7 +301,7 @@ public class TilesOverlay extends Overlay
 
 	private void renderWorldPointsFullGrid(Graphics2D graphics, WorldPoint[][] sightPoints)
 	{
-		int areaLength = config.overlayRange() * 2 + 1;
+		int areaLength = sightPoints.length;
 		boolean showFill = config.showFill();
 		Color fillColor = config.fillColor();
 		Color borderColor = config.borderColor();
@@ -301,11 +309,25 @@ public class TilesOverlay extends Overlay
 		Stroke stroke = new BasicStroke(config.borderWidth());
 		WorldView worldView = client.getTopLevelWorldView();
 
+		// This render pass removes interior tiles from the grid, so work on a copy
+		// to keep the cached grid intact for the next frame
+		WorldPoint[][] renderPoints = sightPoints;
+
+		if (!showFill)
+		{
+			renderPoints = new WorldPoint[areaLength][];
+
+			for (int i = 0; i < areaLength; ++i)
+			{
+				renderPoints[i] = sightPoints[i].clone();
+			}
+		}
+
 		for (int x = 0; x < areaLength; ++x)
 		{
 			for (int y = 0; y < areaLength; ++y)
 			{
-				WorldPoint worldPoint = sightPoints[x][y];
+				WorldPoint worldPoint = renderPoints[x][y];
 
 				if (worldPoint == null)
 				{
@@ -322,13 +344,13 @@ public class TilesOverlay extends Overlay
 				if (!showFill)
 				{
 					boolean isBorder = x == 0 || x == areaLength - 1 || y == 0 || y == areaLength - 1
-						|| sightPoints[x + 1][y] == null || sightPoints[x - 1][y] == null
-						|| sightPoints[x][y + 1] == null || sightPoints[x][y - 1] == null;
+						|| renderPoints[x + 1][y] == null || renderPoints[x - 1][y] == null
+						|| renderPoints[x][y + 1] == null || renderPoints[x][y - 1] == null;
 
 					// Interior tiles are only rendered when filling
 					if (!isBorder)
 					{
-						sightPoints[x][y] = null;
+						renderPoints[x][y] = null;
 						continue;
 					}
 				}
