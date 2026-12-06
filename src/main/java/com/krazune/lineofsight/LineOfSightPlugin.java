@@ -31,6 +31,7 @@ import com.google.common.eventbus.Subscribe;
 import com.google.inject.Provides;
 import javax.inject.Inject;
 import net.runelite.api.events.GameTick;
+import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
@@ -53,6 +54,9 @@ public class LineOfSightPlugin extends Plugin
 	private OverlayManager overlayManager;
 
 	@Inject
+	private ClientThread clientThread;
+
+	@Inject
 	private TilesOverlay lineOfSightTilesOverlay;
 
 	@Provides
@@ -64,8 +68,8 @@ public class LineOfSightPlugin extends Plugin
 	@Override
 	protected void startUp()
 	{
-		lineOfSightTilesOverlay.updateSightTiles();
 		overlayManager.add(lineOfSightTilesOverlay);
+		clientThread.invokeLater(lineOfSightTilesOverlay::updateSightTiles);
 	}
 
 	@Override
