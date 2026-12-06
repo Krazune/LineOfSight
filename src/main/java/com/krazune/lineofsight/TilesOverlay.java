@@ -36,6 +36,7 @@ import java.awt.Stroke;
 import javax.inject.Inject;
 
 import net.runelite.api.Client;
+import net.runelite.api.CollisionData;
 import net.runelite.api.CollisionDataFlag;
 import net.runelite.api.Perspective;
 import net.runelite.api.Player;
@@ -56,6 +57,8 @@ public class TilesOverlay extends Overlay
 
 	LineOfSightPluginConfig config;
 
+	private volatile WorldPoint[][] sightPoints = new WorldPoint[0][0];
+
 	@Inject
 	public TilesOverlay(Client client, LineOfSightPluginConfig config)
 	{
@@ -68,15 +71,28 @@ public class TilesOverlay extends Overlay
 	@Override
 	public Dimension render(Graphics2D graphics)
 	{
-		if (config.includeAsymmetrical())
+		WorldPoint[][] currentSightPoints = sightPoints;
+
+		if (currentSightPoints.length == 0)
 		{
-			// It's not efficient to render these separately from the regular LOS, but will do for now
-			renderAsymmetricalLineOfSight(graphics);
+			return null;
 		}
 
-		renderLineOfSight(graphics);
+		if (config.outlineOnly())
+		{
+			renderOutlineWorldPoints(graphics, currentSightPoints);
+		}
+		else
+		{
+			renderWorldPointsFullGrid(graphics, currentSightPoints);
+		}
 
 		return null;
+	}
+
+	void updateSightTiles()
+	{
+		sightPoints = getSightWorldPoints();
 	}
 
 	private void setOverlayConfigurations()
@@ -85,49 +101,11 @@ public class TilesOverlay extends Overlay
 		setLayer(OverlayLayer.ABOVE_SCENE);
 	}
 
-	private void renderAsymmetricalLineOfSight(Graphics2D graphics)
+	private WorldPoint[][] getSightWorldPoints()
 	{
-		WorldPoint[][] asymmetricalSightPoints = getAsymmetricalSightWorldPoints();
+		boolean includePlayerTile = config.includePlayerTile();
+		boolean includeAsymmetrical = config.includeAsymmetrical();
 
-		renderWorldPoints(
-			graphics,
-			asymmetricalSightPoints,
-			config.outlineOnly(),
-			config.showAsymmetricalFill(),
-			config.asymmetricalFillColor(),
-			config.asymmetricalBorderColor(),
-			config.asymmetricalBorderWidth()
-		);
-	}
-
-	private void renderLineOfSight(Graphics2D graphics)
-	{
-		WorldPoint[][] sightPoints = getSightWorldPoints(config.includePlayerTile());
-
-		renderWorldPoints(
-			graphics,
-			sightPoints,
-			config.outlineOnly(),
-			config.showFill(),
-			config.fillColor(),
-			config.borderColor(),
-			config.borderWidth()
-		);
-	}
-
-	private void renderWorldPoints(Graphics2D graphics, WorldPoint[][] sightPoints, boolean outlineOnly, boolean showFill, Color fillColor, Color borderColor, int borderWidth)
-	{
-		if (outlineOnly)
-		{
-			renderOutlineWorldPoints(graphics, sightPoints, showFill, fillColor, borderColor, borderWidth);
-			return;
-		}
-
-		renderWorldPointsFullGrid(graphics, sightPoints, showFill, fillColor, borderColor, borderWidth);
-	}
-
-	private WorldPoint[][] getSightWorldPoints(boolean includePlayerTile)
-	{
 		int areaLength = config.overlayRange() * 2 + 1;
 		WorldPoint[][] worldPoints = new WorldPoint[areaLength][areaLength];
 
@@ -150,71 +128,23 @@ public class TilesOverlay extends Overlay
 		int maxX = area.getX() + config.overlayRange();
 		int maxY = area.getY() + config.overlayRange();
 		WorldView worldView = client.getTopLevelWorldView();
+		int[][] collisionFlags = getCollisionFlags(worldView, area.getPlane(), includeAsymmetrical);
 
 		for (int x = initialX, i = 0; x <= maxX; ++x, ++i)
 		{
 			for (int y = initialY, j = 0; y <= maxY; ++y, ++j)
 			{
-				WorldPoint newSightWorldPoint = new WorldPoint(x, y, area.getPlane());
+				WorldPoint worldPoint = new WorldPoint(x, y, area.getPlane());
 
-				if (area.hasLineOfSightTo(worldView, newSightWorldPoint) || (x == area.getX() && y == area.getY() && includePlayerTile))
+				if (area.hasLineOfSightTo(worldView, worldPoint) || (x == area.getX() && y == area.getY() && includePlayerTile))
 				{
-					worldPoints[i][j] = newSightWorldPoint;
-				}
-			}
-		}
-
-		return worldPoints;
-	}
-
-	private WorldPoint[][] getAsymmetricalSightWorldPoints()
-	{
-		int areaLength = config.overlayRange() * 2 + 1;
-		WorldPoint[][] worldPoints = new WorldPoint[areaLength][areaLength];
-
-		Player player = client.getLocalPlayer();
-
-		if (player == null)
-		{
-			return worldPoints;
-		}
-
-		WorldArea area = player.getWorldArea();
-
-		if (area == null)
-		{
-			return worldPoints;
-		}
-
-		int initialX = area.getX() - config.overlayRange();
-		int initialY = area.getY() - config.overlayRange();
-		int maxX = area.getX() + config.overlayRange();
-		int maxY = area.getY() + config.overlayRange();
-		WorldView worldView = client.getTopLevelWorldView();
-		int[][] collisionFlags = worldView.getCollisionMaps()[area.getPlane()].getFlags();
-
-		for (int x = initialX, i = 0; x <= maxX; ++x, ++i)
-		{
-			for (int y = initialY, j = 0; y <= maxY; ++y, ++j)
-			{
-				if ((x == area.getX() && y == area.getY()))
-				{
+					worldPoints[i][j] = worldPoint;
 					continue;
 				}
 
-				WorldPoint newSightWorldPoint = new WorldPoint(x, y, area.getPlane());
-				boolean hasSight = area.hasLineOfSightTo(worldView, newSightWorldPoint);
-				boolean hasSightFromTarget = newSightWorldPoint.toWorldArea().hasLineOfSightTo(worldView, area.toWorldPoint());
-
-				if (!hasSight && hasSightFromTarget)
+				if (includeAsymmetrical && hasAsymmetricalLineOfSight(area, worldPoint, worldView, collisionFlags))
 				{
-					LocalPoint localPoint = LocalPoint.fromWorld(worldView, newSightWorldPoint);
-					int collisionFlag = collisionFlags[localPoint.getSceneX()][localPoint.getSceneY()];
-
-					if ((collisionFlag & CollisionDataFlag.BLOCK_LINE_OF_SIGHT_FULL) == 0)
-					{
-						worldPoints[i][j] = newSightWorldPoint;
-					}
+					worldPoints[i][j] = worldPoint;
 				}
 			}
 		}
@@ -222,189 +152,217 @@ public class TilesOverlay extends Overlay
 		return worldPoints;
 	}
 
-	private void renderOutlineWorldPoints(Graphics2D graphics, WorldPoint[][] sightPoints, boolean showFill, Color fillColor, Color borderColor, int borderWidth)
+	private int[][] getCollisionFlags(WorldView worldView, int plane, boolean includeAsymmetrical)
 	{
-		int areaLength = config.overlayRange() * 2 + 1;
+		if (!includeAsymmetrical)
+		{
+			return null;
+		}
+
+		CollisionData[] collisionMaps = worldView.getCollisionMaps();
+
+		if (collisionMaps == null || collisionMaps[plane] == null)
+		{
+			return null;
+		}
+
+		return collisionMaps[plane].getFlags();
+	}
+
+	private boolean hasAsymmetricalLineOfSight(WorldArea area, WorldPoint worldPoint, WorldView worldView, int[][] collisionFlags)
+	{
+		if (collisionFlags == null || (worldPoint.getX() == area.getX() && worldPoint.getY() == area.getY()))
+		{
+			return false;
+		}
+
+		if (!worldPoint.toWorldArea().hasLineOfSightTo(worldView, area.toWorldPoint()))
+		{
+			return false;
+		}
+
+		LocalPoint localPoint = LocalPoint.fromWorld(worldView, worldPoint);
+
+		if (localPoint == null)
+		{
+			return false;
+		}
+
+		int collisionFlag = collisionFlags[localPoint.getSceneX()][localPoint.getSceneY()];
+
+		return (collisionFlag & CollisionDataFlag.BLOCK_LINE_OF_SIGHT_FULL) == 0;
+	}
+
+	private void renderOutlineWorldPoints(Graphics2D graphics, WorldPoint[][] sightPoints)
+	{
+		int areaLength = sightPoints.length;
+		boolean showFill = config.showFill();
+		Color fillColor = config.fillColor();
+		Color borderColor = config.borderColor();
+		WorldView worldView = client.getTopLevelWorldView();
+
+		graphics.setColor(borderColor);
+		graphics.setStroke(new BasicStroke(config.borderWidth()));
 
 		for (int x = 0; x < areaLength; ++x)
 		{
 			for (int y = 0; y < areaLength; ++y)
 			{
-				if (sightPoints[x][y] == null)
+				WorldPoint worldPoint = sightPoints[x][y];
+
+				if (worldPoint == null)
 				{
 					continue;
-				}
-
-				if (showFill)
-				{
-					Polygon tilePolygon = generatePolygonFromWorldPoint(sightPoints[x][y]);
-
-					if (tilePolygon != null)
-					{
-						graphics.setColor(fillColor);
-						graphics.fill(tilePolygon);
-					}
 				}
 
 				boolean topBorder = y == areaLength - 1 || sightPoints[x][y + 1] == null;
 				boolean rightBorder = x == areaLength - 1 || sightPoints[x + 1][y] == null;
 				boolean bottomBorder = y == 0 || sightPoints[x][y - 1] == null;
 				boolean leftBorder = x == 0 || sightPoints[x - 1][y] == null;
+				boolean hasBorder = topBorder || rightBorder || bottomBorder || leftBorder;
 
-				renderWorldPointBorders(graphics, sightPoints[x][y], topBorder, rightBorder, bottomBorder, leftBorder, borderColor, borderWidth);
-			}
-		}
-	}
-
-	private Polygon generatePolygonFromWorldPoint(WorldPoint worldPoint)
-	{
-		LocalPoint localPoint = LocalPoint.fromWorld(client.getTopLevelWorldView(), worldPoint);
-
-		if (localPoint == null)
-		{
-			return null;
-		}
-
-		return Perspective.getCanvasTilePoly(client, localPoint);
-	}
-
-	private void renderWorldPointBorders(Graphics2D graphics, WorldPoint worldPoint, boolean topBorder, boolean rightBorder, boolean bottomBorder, boolean leftBorder, Color borderColor, int borderWidth)
-	{
-		WorldView worldView = client.getTopLevelWorldView();
-		LocalPoint localPoint = LocalPoint.fromWorld(worldView, worldPoint);
-
-		if (localPoint == null)
-		{
-			return;
-		}
-
-		int plane = worldPoint.getPlane();
-
-		graphics.setColor(borderColor);
-		graphics.setStroke(new BasicStroke(borderWidth));
-
-		if (topBorder)
-		{
-			Point canvasPointA = Perspective.localToCanvas(client, new LocalPoint(localPoint.getX() - 64, localPoint.getY() + 64, worldView), plane);
-
-			if (canvasPointA != null)
-			{
-				int x1 = canvasPointA.getX();
-				int y1 = canvasPointA.getY();
-
-				Point canvasPointB = Perspective.localToCanvas(client, new LocalPoint(localPoint.getX() + 64, localPoint.getY() + 64, worldView), plane);
-
-				if (canvasPointB != null)
-				{
-					int x2 = canvasPointB.getX();
-					int y2 = canvasPointB.getY();
-
-					graphics.drawLine(x1, y1, x2, y2);
-				}
-			}
-		}
-
-		if (rightBorder)
-		{
-			Point canvasPointA = Perspective.localToCanvas(client, new LocalPoint(localPoint.getX() + 64, localPoint.getY() - 64, worldView), plane);
-
-			if (canvasPointA != null)
-			{
-				int x1 = canvasPointA.getX();
-				int y1 = canvasPointA.getY();
-
-				Point canvasPointB = Perspective.localToCanvas(client, new LocalPoint(localPoint.getX() + 64, localPoint.getY() + 64, worldView), plane);
-
-				if (canvasPointB != null)
-				{
-					int x2 = canvasPointB.getX();
-					int y2 = canvasPointB.getY();
-
-					graphics.drawLine(x1, y1, x2, y2);
-				}
-			}
-		}
-
-		if (bottomBorder)
-		{
-			Point canvasPointA = Perspective.localToCanvas(client, new LocalPoint(localPoint.getX() - 64, localPoint.getY() - 64, worldView), plane);
-
-			if (canvasPointA != null)
-			{
-				int x1 = canvasPointA.getX();
-				int y1 = canvasPointA.getY();
-
-				Point canvasPointB = Perspective.localToCanvas(client, new LocalPoint(localPoint.getX() + 64, localPoint.getY() - 64, worldView), plane);
-
-				if (canvasPointB != null)
-				{
-					int x2 = canvasPointB.getX();
-					int y2 = canvasPointB.getY();
-
-					graphics.drawLine(x1, y1, x2, y2);
-				}
-			}
-		}
-
-		if (leftBorder)
-		{
-			Point canvasPointA = Perspective.localToCanvas(client, new LocalPoint(localPoint.getX() - 64, localPoint.getY() - 64, worldView), plane);
-
-			if (canvasPointA != null)
-			{
-				int x1 = canvasPointA.getX();
-				int y1 = canvasPointA.getY();
-
-				Point canvasPointB = Perspective.localToCanvas(client, new LocalPoint(localPoint.getX() - 64, localPoint.getY() + 64, worldView), plane);
-
-				if (canvasPointB != null)
-				{
-					int x2 = canvasPointB.getX();
-					int y2 = canvasPointB.getY();
-
-					graphics.drawLine(x1, y1, x2, y2);
-				}
-			}
-		}
-	}
-
-	private void renderWorldPointsFullGrid(Graphics2D graphics, WorldPoint[][] sightPoints, boolean showFill, Color fillColor, Color borderColor, int borderWidth)
-	{
-		int areaLength = config.overlayRange() * 2 + 1;
-		Color transparent = new Color(0, 0, 0, 0);
-		Stroke stroke = new BasicStroke(borderWidth);
-
-		for (int x = 0; x < areaLength; ++x)
-		{
-			for (int y = 0; y < areaLength; ++y)
-			{
-				if (sightPoints[x][y] == null)
+				// Tiles without a border only matter when they need to be filled
+				if (!hasBorder && !showFill)
 				{
 					continue;
 				}
 
-				Polygon polygon = generatePolygonFromWorldPoint(sightPoints[x][y]);
+				LocalPoint localPoint = LocalPoint.fromWorld(worldView, worldPoint);
 
-				if (polygon == null)
+				if (localPoint == null)
 				{
 					continue;
 				}
 
 				if (showFill)
 				{
-					OverlayUtil.renderPolygon(graphics, polygon, borderColor, fillColor, stroke);
+					Polygon tilePolygon = Perspective.getCanvasTilePoly(client, localPoint);
 
-					continue;
+					if (tilePolygon != null)
+					{
+						graphics.setColor(fillColor);
+						graphics.fill(tilePolygon);
+						graphics.setColor(borderColor);
+					}
 				}
 
-				if (x == 0 || x == areaLength - 1 || y == 0 || y == areaLength - 1 || sightPoints[x + 1][y] == null || sightPoints[x - 1][y] == null || sightPoints[x][y + 1] == null || sightPoints[x][y - 1] == null)
+				if (hasBorder)
 				{
-					OverlayUtil.renderPolygon(graphics, polygon, borderColor, transparent, stroke);
+					renderWorldPointBorders(graphics, localPoint, worldPoint.getPlane(), topBorder, rightBorder, bottomBorder, leftBorder);
+				}
+			}
+		}
+	}
 
+	private void renderWorldPointBorders(Graphics2D graphics, LocalPoint localPoint, int plane, boolean topBorder, boolean rightBorder, boolean bottomBorder, boolean leftBorder)
+	{
+		// Each corner may be shared by two borders, so it is only projected once
+		Point bottomLeft = bottomBorder || leftBorder
+			? Perspective.localToCanvas(client, localPoint.plus(-64, -64), plane)
+			: null;
+		Point bottomRight = bottomBorder || rightBorder
+			? Perspective.localToCanvas(client, localPoint.plus(64, -64), plane)
+			: null;
+		Point topRight = topBorder || rightBorder
+			? Perspective.localToCanvas(client, localPoint.plus(64, 64), plane)
+			: null;
+		Point topLeft = topBorder || leftBorder
+			? Perspective.localToCanvas(client, localPoint.plus(-64, 64), plane)
+			: null;
+
+		if (topBorder)
+		{
+			drawBorderLine(graphics, topLeft, topRight);
+		}
+
+		if (rightBorder)
+		{
+			drawBorderLine(graphics, bottomRight, topRight);
+		}
+
+		if (bottomBorder)
+		{
+			drawBorderLine(graphics, bottomLeft, bottomRight);
+		}
+
+		if (leftBorder)
+		{
+			drawBorderLine(graphics, bottomLeft, topLeft);
+		}
+	}
+
+	private void drawBorderLine(Graphics2D graphics, Point pointA, Point pointB)
+	{
+		if (pointA != null && pointB != null)
+		{
+			graphics.drawLine(pointA.getX(), pointA.getY(), pointB.getX(), pointB.getY());
+		}
+	}
+
+	private void renderWorldPointsFullGrid(Graphics2D graphics, WorldPoint[][] sightPoints)
+	{
+		int areaLength = sightPoints.length;
+		boolean showFill = config.showFill();
+		Color fillColor = config.fillColor();
+		Color borderColor = config.borderColor();
+		Color transparent = new Color(0, 0, 0, 0);
+		Stroke stroke = new BasicStroke(config.borderWidth());
+		WorldView worldView = client.getTopLevelWorldView();
+
+		// This render pass removes interior tiles from the grid, so work on a copy
+		// to keep the cached grid intact for the next frame
+		WorldPoint[][] renderPoints = sightPoints;
+
+		if (!showFill)
+		{
+			renderPoints = new WorldPoint[areaLength][];
+
+			for (int i = 0; i < areaLength; ++i)
+			{
+				renderPoints[i] = sightPoints[i].clone();
+			}
+		}
+
+		for (int x = 0; x < areaLength; ++x)
+		{
+			for (int y = 0; y < areaLength; ++y)
+			{
+				WorldPoint worldPoint = renderPoints[x][y];
+
+				if (worldPoint == null)
+				{
 					continue;
 				}
 
-				sightPoints[x][y] = null;
+				LocalPoint localPoint = LocalPoint.fromWorld(worldView, worldPoint);
+
+				if (localPoint == null)
+				{
+					continue;
+				}
+
+				if (!showFill)
+				{
+					boolean isBorder = x == 0 || x == areaLength - 1 || y == 0 || y == areaLength - 1
+						|| renderPoints[x + 1][y] == null || renderPoints[x - 1][y] == null
+						|| renderPoints[x][y + 1] == null || renderPoints[x][y - 1] == null;
+
+					// Interior tiles are only rendered when filling
+					if (!isBorder)
+					{
+						renderPoints[x][y] = null;
+						continue;
+					}
+				}
+
+				Polygon polygon = Perspective.getCanvasTilePoly(client, localPoint);
+
+				if (polygon == null)
+				{
+					continue;
+				}
+
+				OverlayUtil.renderPolygon(graphics, polygon, borderColor, showFill ? fillColor : transparent, stroke);
 			}
 		}
 	}
