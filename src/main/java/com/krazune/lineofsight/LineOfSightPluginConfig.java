@@ -46,14 +46,6 @@ public interface LineOfSightPluginConfig extends Config
 	)
 	String generalSection = "General";
 
-	@ConfigSection(
-		name = "Asymmetrical/PVP",
-		description = "Asymmetrical/PVP configurations",
-		position = 1,
-		closedByDefault = true
-	)
-	String asymmetricalSection = "Asymmetrical/PVP";
-
 	@ConfigItem(
 		position = 0,
 		keyName = "overlayRange",
@@ -96,6 +88,18 @@ public interface LineOfSightPluginConfig extends Config
 
 	@ConfigItem(
 		position = 3,
+		keyName = "includeAsymmetrical",
+		name = "Include asymmetrical/PVP tiles",
+		description = "Includes tiles that have line of sight to the player (this is how line of sight is calculated in PVP).",
+		section = generalSection
+	)
+	default boolean includeAsymmetrical()
+	{
+		return false;
+	}
+
+	@ConfigItem(
+		position = 4,
 		keyName = "borderColor",
 		name = "Border color",
 		description = "Color of the overlay's border.",
@@ -108,7 +112,7 @@ public interface LineOfSightPluginConfig extends Config
 	}
 
 	@ConfigItem(
-		position = 4,
+		position = 5,
 		keyName = "borderWidth",
 		name = "Border width",
 		description = "Width of the overlay's border.",
@@ -125,7 +129,7 @@ public interface LineOfSightPluginConfig extends Config
 	// This is unnecessary, can be toggled based on fill alpha
 	// Should be removed but might cause breaking changes (configurations) for current installations
 	@ConfigItem(
-		position = 5,
+		position = 6,
 		keyName = "showFill",
 		name = "Tile fill",
 		description = "Add fill color to tiles. WARNING: This is a costly feature that might lower your game's performance.",
@@ -137,7 +141,7 @@ public interface LineOfSightPluginConfig extends Config
 	}
 
 	@ConfigItem(
-		position = 6,
+		position = 7,
 		keyName = "fillColor",
 		name = "Fill color",
 		description = "Color of the overlay's tiles.",
@@ -147,70 +151,5 @@ public interface LineOfSightPluginConfig extends Config
 	default Color fillColor()
 	{
 		return new Color(255, 255, 0, 45);
-	}
-
-	@ConfigItem(
-		position = 0,
-		keyName = "includeAsymmetrical",
-		name = "Include asymmetrical/PVP tiles",
-		description = "Includes tiles that have line of sight to the player (this is how line of sight is calculated in PVP).",
-		section = asymmetricalSection
-	)
-	default boolean includeAsymmetrical()
-	{
-		return false;
-	}
-
-	@ConfigItem(
-		position = 1,
-		keyName = "asymmetricalBorderColor",
-		name = "Border color",
-		description = "Color of the overlay's border.",
-		section = asymmetricalSection
-	)
-	@Alpha
-	default Color asymmetricalBorderColor()
-	{
-		return Color.RED;
-	}
-
-	@ConfigItem(
-		position = 2,
-		keyName = "asymmetricalBorderWidth",
-		name = "Border width",
-		description = "Color of the overlay's border.",
-		section = asymmetricalSection
-	)
-	@Range(
-			min = 1
-	)
-	default int asymmetricalBorderWidth()
-	{
-		return 2;
-	}
-
-	@ConfigItem(
-		position = 3,
-		keyName = "showAsymmetricalFill",
-		name = "Tile fill",
-		description = "Add fill color to tiles. WARNING: This is a costly feature that might lower your game's performance.",
-		section = asymmetricalSection
-	)
-	default boolean showAsymmetricalFill()
-	{
-		return false;
-	}
-
-	@ConfigItem(
-		position = 4,
-		keyName = "asymmetricalFillColor",
-		name = "Fill color",
-			description = "Color of the overlay's tiles.",
-		section = asymmetricalSection
-	)
-	@Alpha
-	default Color asymmetricalFillColor()
-	{
-		return new Color(255, 0, 0, 45);
 	}
 }
